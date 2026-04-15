@@ -1,0 +1,21 @@
+# Python backend
+backend/.venv/
+backend/__pycache__/
+backend/*.pyc
+backend/.env
+backend/uvicorn.log
+
+# Node / Next.js frontend
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/build/
+frontend/.env*.local
+frontend/npm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets (never commit)
+**/.env
