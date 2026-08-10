@@ -1,0 +1,4 @@
+# Install alongside backend/requirements.txt (fastapi, anthropic, etc.)
+deepeval>=1.0.0
+pytest>=8.0.0
+python-dotenv>=1.0.1

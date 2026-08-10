@@ -19,3 +19,10 @@ Thumbs.db
 
 # Secrets (never commit)
 **/.env
+
+# Runtime artifacts
+frontend.log
+__pycache__/
+*.pyc
+.pytest_cache/
+.deepeval/
