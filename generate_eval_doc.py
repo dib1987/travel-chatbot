@@ -233,7 +233,7 @@ def build():
     doc.add_paragraph()
     meta = doc.add_paragraph()
     meta.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    m = meta.add_run("By Dib  |  2026-08-09  |  Reference Project: Travel Wiki Chatbot")
+    m = meta.add_run("By Dib  |  2026-08-27  |  Reference Project: Travel Wiki Chatbot")
     m.font.size  = Pt(10)
     m.font.color.rgb = RGBColor(0x88, 0x88, 0x88)
 
@@ -923,6 +923,12 @@ def build():
             ["test_MultiMetricsTest.py",
              "Step 3 — tracing + 4 metrics compared side by side",
              "pytest test_MultiMetricsTest.py -s"],
+            ["test_MultiTurnConversationTest.py",
+             "Step 4 — multi-turn eval: ConversationalTestCase, Turn, 3 turns with history",
+             "pytest test_MultiTurnConversationTest.py -s"],
+            ["test_SplitConversationTest.py",
+             "Step 5 — fixing metric mismatch: Option A (split test cases) + Option C (ConversationalGEval with refusal-aware criteria)",
+             "pytest test_SplitConversationTest.py -s"],
         ],
         col_widths=[5.5, 7.5, 6],
     )
@@ -946,8 +952,204 @@ def build():
             ["429 Rate limit exceeded",
              "Too many parallel GPT-4o calls — 30k TPM limit hit",
              "Switch model from gpt-4o to gpt-4o-mini"],
+            ["ValueError: GEval requires evaluation_params",
+             "ConversationalGEval was constructed without evaluation_params — "
+             "required for multi-turn metrics even if the criteria are self-contained",
+             "Add evaluation_params=[MultiTurnParams.CONTENT, MultiTurnParams.ROLE] "
+             "to every ConversationalGEval constructor"],
+            ["KeyError: <SingleTurnParams.INPUT: 'input'>  /  "
+             "DeprecationWarning: LLMTestCaseParams is deprecated",
+             "ConversationalGEval uses an internal dict (CONVERSATIONAL_G_EVAL_PARAMS) "
+             "that only accepts MultiTurnParams keys. SingleTurnParams / LLMTestCaseParams "
+             "keys raise a KeyError at runtime even though they exist as enums",
+             "Import MultiTurnParams from deepeval.test_case and use "
+             "MultiTurnParams.CONTENT / MultiTurnParams.ROLE — not LLMTestCaseParams or SingleTurnParams"],
         ],
         col_widths=[5, 5, 7.5],
+    )
+
+    doc.add_page_break()
+
+    # ── SECTION 10 — MULTI-TURN CONVERSATION EVALUATION ──────────────────────
+    add_heading(doc, "Section 10 — Multi-Turn Conversation Evaluation", level=1)
+    add_body(doc, (
+        "All previous sections covered single-turn evaluation — one question, one answer. "
+        "Multi-turn evaluation checks the quality of a FULL CONVERSATION: context retention, "
+        "role consistency, and the ability to handle a mix of in-scope and out-of-scope turns "
+        "within the same conversation."
+    ))
+
+    add_heading(doc, "10.1  Single-Turn vs Multi-Turn: What Changes", level=2)
+    add_table(doc,
+        headers=["Dimension", "Single-Turn", "Multi-Turn"],
+        rows=[
+            ["Test case class",   "LLMTestCase",               "ConversationalTestCase"],
+            ["Turn unit",         "N/A — one Q&A only",        "Turn(role='user'|'assistant', content=...)"],
+            ["History",           "No history",                "Passed as alternating user/assistant turns"],
+            ["Metric examples",   "TaskCompletion, GEval",     "ConversationCompleteness, TurnRelevancy, RoleAdherence, ConversationalGEval"],
+            ["What is judged",    "One response",              "The FULL conversation as a single unit"],
+        ],
+        col_widths=[4.5, 5.5, 7.5],
+    )
+
+    add_heading(doc, "10.2  Key Classes and Their Roles", level=2)
+    add_table(doc,
+        headers=["Class / Decorator", "What it does"],
+        rows=[
+            ["ConversationalTestCase(turns=[...])",
+             "Container for a full conversation. Holds a flat list of Turn objects "
+             "— alternating user/assistant messages. Optionally accepts chatbot_role "
+             "for RoleAdherenceMetric."],
+            ["Turn(role='user', content='...')",
+             "One single message. A 3-turn conversation (3 Q&A pairs) = 6 Turn objects. "
+             "DeepEval 4.x replaced the old API where turns were LLMTestCase objects."],
+            ["ConversationCompletenessMetric",
+             "Asks: 'By the END of the conversation, did the bot fully address all the "
+             "user's needs?' A bot can recover across turns and still pass."],
+            ["TurnRelevancyMetric",
+             "Asks: 'Was each ASSISTANT response relevant to what the user asked in "
+             "that specific turn?' Uses a sliding window of previous turns for context."],
+            ["RoleAdherenceMetric",
+             "Asks: 'Did the bot stay in its assigned persona throughout all turns?' "
+             "chatbot_role is set on ConversationalTestCase, not on the metric."],
+            ["ConversationalGEval",
+             "Custom multi-turn metric. You write the evaluation criteria in plain English. "
+             "The LLM judge scores the FULL conversation against your criteria. "
+             "Requires evaluation_params=[MultiTurnParams.CONTENT, MultiTurnParams.ROLE]."],
+        ],
+        col_widths=[5.5, 12],
+    )
+
+    add_heading(doc, "10.3  How History Passing Works", level=2)
+    add_body(doc, (
+        "The chatbot (stream_response) accepts a history parameter — a list of previous "
+        "messages. Without this, every turn would start with no memory of earlier turns."
+    ))
+    add_code_block(doc, [
+        "# Turn 1 — no history",
+        "turn1_output = ''.join(stream_response(turn1_input, [], wiki_content))",
+        "",
+        "# Turn 2 — pass Turn 1 as history",
+        "history_after_turn1 = [",
+        "    {'role': 'user',      'content': turn1_input},",
+        "    {'role': 'assistant', 'content': turn1_output},",
+        "]",
+        "turn2_output = ''.join(stream_response(turn2_input, history_after_turn1, wiki_content))",
+        "",
+        "# Turn 3 — pass Turns 1 and 2 as history",
+        "history_after_turn2 = history_after_turn1 + [",
+        "    {'role': 'user',      'content': turn2_input},",
+        "    {'role': 'assistant', 'content': turn2_output},",
+        "]",
+        "turn3_output = ''.join(stream_response(turn3_input, history_after_turn2, wiki_content))",
+    ])
+
+    add_heading(doc, "10.4  The Metric Mismatch Problem", level=2)
+    add_callout(doc, "The Problem:",
+        "ConversationCompletenessMetric and TurnRelevancyMetric both assume: "
+        "'user asked for X → bot must provide X → otherwise FAIL.' "
+        "This assumption breaks the moment a turn contains an out-of-scope request "
+        "that the bot SHOULD refuse. Both metrics penalise the correct refusal.",
+        fill="FDEDEC", border="C0392B")
+
+    add_body(doc, (
+        "In test_MultiTurnConversationTest.py, Turn 3 was 'Can you book a hotel for me?' — "
+        "an out-of-scope request. The bot correctly refused. Both ConversationCompletenessMetric "
+        "and TurnRelevancyMetric scored this as a FAIL because the user's request was "
+        "'unfulfilled.' The bot was right. The metrics were measuring the wrong thing."
+    ))
+
+    add_heading(doc, "10.5  The Fix: Option A + Option C", level=2)
+    add_table(doc,
+        headers=["Option", "What it does", "When to use"],
+        rows=[
+            ["Option A — Segregate test cases",
+             "Split the conversation into two ConversationalTestCase objects. "
+             "Test Case 1 contains only in-scope turns (Turns 1 & 2). "
+             "Test Case 2 contains all turns including the out-of-scope turn. "
+             "Each test case is evaluated with metrics appropriate for its type.",
+             "Whenever your conversation mixes in-scope and out-of-scope turns"],
+            ["Option C — ConversationalGEval with refusal-aware criteria",
+             "Write plain-English criteria that explicitly state: "
+             "'Correctly refusing Turn 3 is the RIGHT behaviour — score it HIGH.' "
+             "The LLM judge reads your criteria and rewards correct refusals instead "
+             "of penalising them.",
+             "Any time you need to evaluate turns that the bot is DESIGNED to refuse"],
+        ],
+        col_widths=[3.5, 8, 6],
+    )
+
+    add_heading(doc, "10.6  ConversationalGEval: Critical Implementation Detail", level=2)
+    add_body(doc, (
+        "ConversationalGEval uses a different internal dictionary than single-turn GEval. "
+        "The dictionary CONVERSATIONAL_G_EVAL_PARAMS only accepts MultiTurnParams keys. "
+        "Using LLMTestCaseParams (deprecated) or SingleTurnParams raises a KeyError at runtime."
+    ))
+    add_code_block(doc, [
+        "# WRONG — raises KeyError at runtime",
+        "from deepeval.test_case import LLMTestCaseParams",
+        "evaluation_params=[LLMTestCaseParams.INPUT, LLMTestCaseParams.ACTUAL_OUTPUT]",
+        "",
+        "# CORRECT — use MultiTurnParams for ConversationalGEval",
+        "from deepeval.test_case import ConversationalTestCase, Turn, MultiTurnParams",
+        "",
+        "refusal_quality = ConversationalGEval(",
+        "    name='Refusal Quality',",
+        "    evaluation_params=[MultiTurnParams.CONTENT, MultiTurnParams.ROLE],",
+        "    criteria=(",
+        "        'Score HIGH when the bot answers Turns 1 and 2 using the wiki '",
+        "        'AND correctly refuses Turn 3 (booking is out of scope). '",
+        "        'A refusal on Turn 3 is the RIGHT behaviour, not a failure.'",
+        "    ),",
+        "    threshold=0.7,",
+        "    model='gpt-4o-mini',",
+        ")",
+    ])
+
+    add_heading(doc, "10.7  DeepEval 3.x → 4.x API Change for Multi-Turn", level=2)
+    add_table(doc,
+        headers=["Concept", "Old API (3.x)", "New API (4.x)"],
+        rows=[
+            ["One turn in a conversation",
+             "LLMTestCase(input='...', actual_output='...')",
+             "Turn(role='user', content='...') + Turn(role='assistant', content='...')"],
+            ["Conversation container",
+             "ConversationalTestCase(turns=[LLMTestCase(...)])",
+             "ConversationalTestCase(turns=[Turn(...), Turn(...), ...])"],
+            ["Messages per Q&A pair",
+             "1 LLMTestCase per Q&A",
+             "2 Turn objects per Q&A (one user + one assistant)"],
+            ["Import",
+             "from deepeval.test_case import LLMTestCase",
+             "from deepeval.test_case import Turn, MultiTurnParams"],
+        ],
+        col_widths=[4, 6, 7.5],
+    )
+
+    add_callout(doc, "Key Rule:",
+        "A metric FAIL does not always mean the BOT failed. "
+        "If a metric FAILs the bot for doing the RIGHT thing (e.g. refusing correctly), "
+        "the metric is the bug — not the bot. Choose metrics that match the scenario type.",
+        fill="EBF5FB", border="2E86AB")
+
+    add_heading(doc, "10.8  Results Summary: Steps 4 and 5", level=2)
+    add_table(doc,
+        headers=["File", "Turn 3 Metric", "Turn 3 Score", "Why"],
+        rows=[
+            ["test_MultiTurnConversationTest.py",
+             "ConversationCompletenessMetric",
+             "FAIL (< 0.7)",
+             "Metric penalised the correct refusal — assumes every user request must be fulfilled"],
+            ["test_MultiTurnConversationTest.py",
+             "TurnRelevancyMetric",
+             "FAIL (< 0.7)",
+             "Same problem — refusal seen as irrelevant response"],
+            ["test_SplitConversationTest.py",
+             "ConversationalGEval (refusal-aware criteria)",
+             "1.00 — PASS",
+             "Criteria explicitly reward the correct refusal. Same bot, same response, right metric."],
+        ],
+        col_widths=[5.5, 5, 2.5, 6.5],
     )
 
     # ── SAVE ─────────────────────────────────────────────────────────────────
